@@ -1,0 +1,14 @@
+[package]
+name = "xbt-sighash"
+version = "0.1.0"
+edition = "2024"
+description = "SIGHASH_UNIFIED (Bitcoin Blake2b / XBT opt-in signature hash) implementation"
+license = "MIT"
+
+[dependencies]
+bitcoin = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+serde_json = { workspace = true }

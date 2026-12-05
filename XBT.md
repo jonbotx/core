@@ -125,6 +125,8 @@ the whole GUI Monero wallet page and Monero swap-flow pages
   `getdeploymentinfo`-based identity check (the `blake2b` object is **top-level**,
   not under `deployments`). Plus a `sighash` module recording the opt-in
   `SIGHASH_UNIFIED` byte and digest layout. Chain-agnostic, no Monero/BDK deps.
+- **`xbt-sighash/`** (new crate, done): the `SIGHASH_UNIFIED` digest, a port of Knots
+  `SignatureHashUnified`, validated against the 166 upstream test vectors.
 - **XBT wallet**: reuse `bitcoin-wallet`'s `BitcoinWallet` trait + BDK, parameterised
   for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
   Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
@@ -149,16 +151,16 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   it syncs/sends against a **Knots BLAKE2b regtest** node (`-testactivationheight=blake2b@20`,
   `-blake2b_headline`). Decide backend (XBT Fulcrum/Electrum vs node RPC) and handle
   164-byte headers in `electrum-pool`.
-- **Phase 2 — unified sighash signing.** rust-bitcoin 0.32/BDK compute only the
-  legacy/BIP143 digest and stamp `0x01`; there is **no** off-the-shelf `SIGHASH_UNIFIED`.
-  Options: (a) local patch/fork of rust-bitcoin's sighash; (b) an in-tree signer that
-  stamps `0x20` and computes the unified digest. The digest is a single-SHA256 tagged
-  preimage, tag `"UnifiedSighash"`, laid out like BIP341 (5-byte locktime, per-input
-  aggregates incl. **spent amounts** — which also closes CVE-2020-14199 — a script-type
-  separator, etc.); the layout and constants are recorded in `xbt-chain/src/sighash.rs`.
-  Verify against the Knots regtest: `getrawtransaction … true` → first witness item
-  ends `0x21`, and the tx is rejected on a BTC-chain node. **Deepest dependency risk;
-  de-risk before Phase 3.**
+- **Phase 2 — unified sighash signing.** *(Digest: DONE; signer wiring: open.)*
+  rust-bitcoin 0.32/BDK compute only the legacy/BIP143 digest and stamp `0x01`; there
+  is **no** off-the-shelf `SIGHASH_UNIFIED`. The digest itself is now implemented in
+  **`xbt-sighash`** — a faithful port of Knots `SignatureHashUnified` — and is
+  **validated against all 166 upstream `unified_sighash.json` vectors** (all four
+  script types) and cross-checked with the Node/`signrawtransactionwithwallet` behaviour.
+  Remaining work: wire it into the wallet's signing path (stamp `0x20`, sign the digest
+  with secp256k1) instead of BDK's default `0x01`, **or** patch rust-bitcoin. Confirm
+  end-to-end on the Knots regtest: a wallet-built tx's first witness item ends `0x21`
+  and the tx is rejected on a BTC-chain node.
 - **Phase 3 — HTLC script + tx layer.** `swap-core/src/xbt/`: hashlock lock scripts,
   claim, refund, timelocks; property tests. Reuse `swap-core/src/bitcoin` idioms.
 - **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
@@ -183,8 +185,10 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 
 ## 6. Risks / open questions
 
-1. **`SIGHASH_UNIFIED` in Rust** (Phase 2) — no off-the-shelf support; biggest
-   unknown. A live-updated wallet that signs XBT-leg txs *without* it is replayable.
+1. **`SIGHASH_UNIFIED` in Rust** (Phase 2) — *digest de-risked*: `xbt-sighash` matches
+   all 166 upstream vectors. Remaining: route the wallet's signing through it (or patch
+   rust-bitcoin) so XBT-leg spends carry `0x21`. A wallet that signs XBT-leg txs
+   *without* it is replayable.
 2. **Light-client headers** — 164-byte headers break stock Electrum clients; needs an
    XBT-aware server (Fulcrum) or node RPC. Node RPC is simplest to start.
 3. **Liquidity** — there are no XBT makers on eigenwallet's network. The maker is
@@ -198,6 +202,8 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 
 - Branch `xbt/btc-to-xbt` on the 5.1.0 base (local + `jonbotx/core`).
 - `xbt-chain/` crate: XBT identity + parameters + sighash constants, 16 tests passing.
+- `xbt-sighash/` crate: `SIGHASH_UNIFIED` digest, 4 tests passing incl. **all 166
+  upstream vectors**.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
-- Next: Phase 1 (XBT wallet vs Knots regtest), then Phase 2 (unified sighash).
+- Next: Phase 1 (XBT wallet vs Knots regtest) + wiring `xbt-sighash` into signing.
