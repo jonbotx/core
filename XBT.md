@@ -145,6 +145,10 @@ the whole GUI Monero wallet page and Monero swap-flow pages
   clients). **Proven end-to-end** against a live Knots BLAKE2b regtest node: the
   `0x21` spend is accepted and confirmed while the `0x01` twin is also accepted
   (replayable) — see `regtest-evidence/WALLET-ROUNDTRIP.md`.
+- **`xbt-db/`** (new crate, done): persistence for the new swap states — a
+  `SwapDatabase` trait (save/load/list/delete, keyed by swap ID) with an in-memory
+  and an atomic on-disk (one JSON file per swap) implementation. The XBT-only
+  replacement for the Monero-designed `swap-db`; 4 tests including stay-across-reopen.
 - **XBT wallet**: reuse `bitcoin-wallet`'s `BitcoinWallet` trait + BDK, parameterised
   for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
   Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
@@ -206,12 +210,13 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   safe-abort refunds) — `regtest-evidence/STATE-MACHINE.md`. Remaining: the libp2p
   transport for `Message0..3` (replacing the `/comit/xmr/btc/` swap_setup protocol) and
   the chain-watching run-loop.
-- **Phase 5 — persistence + seed.** *(Seed derivation: DONE.)* `xbt-swap/src/keys.rs`
+- **Phase 5 — persistence + seed.** *(Both done.)* `xbt-swap/src/keys.rs`
   derives every per-swap key from one seed plus the swap ID (HKDF-SHA256,
   domain-separated by role and leg), so a swap is restorable from `(seed, swap_id)`
   alone; the derivation is pinned by a stable-vector test because it is part of the
-  backup format. Remaining: the `swap-db` XBT schema + migrations (the states already
-  JSON-round-trip) and deleting Apollo.
+  backup format. `xbt-db` provides the `SwapDatabase` (a `SwapState` enum over all
+  eight states) with in-memory and atomic-file implementations, replacing `swap-db`.
+  Remaining: deleting Apollo and wiring the store into the app's run-loop.
 - **Phase 6 — CLI/Tauri/GUI.** Replace Monero surfaces with XBT wallet + swap pages;
   XBT node settings.
 - **Phase 7 — ASB/maker + price feed.** Maker holds XBT, quotes XBT/BTC.
@@ -264,7 +269,9 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   vector) + an offline JSON round-trip of every state/message + **a live two-node
   handshake** (happy path and safe-abort refunds) **and a wallet-funded handshake**
   (each side funds its HTLC from `xbt-wallet`) — `regtest-evidence/STATE-MACHINE.md`.
+- `xbt-db/` crate: `SwapDatabase` persistence over a `SwapState` enum of all eight
+  states, with in-memory and atomic-file stores, 4 tests (incl. across-reopen).
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
 - Next: the libp2p transport for `Message0..3` + the chain-watching run-loop (Phase 4
-  remainder), then Phase 5 (persistence/seed) and Phase 7 (wallets).
+  remainder), then the HD wallet and GUI/CLI.

@@ -30,6 +30,7 @@ members = [
   "tracing-ext",
   "utxo-ownership-proof",
   "xbt-chain",
+  "xbt-db",
   "xbt-htlc",
   "xbt-sighash",
   "xbt-swap",
