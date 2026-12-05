@@ -135,13 +135,16 @@ the whole GUI Monero wallet page and Monero swap-flow pages
   with `Message0..3`, and a pure API (builds claim/refund spends, verifies locks).
   Both states JSON-round-trip (persistence-ready) and a live two-node handshake
   passes — `regtest-evidence/STATE-MACHINE.md`.
-- **`xbt-wallet/`** (new crate, started): the XBT signing + chain-backend layer.
-  `sign_p2wpkh_unified` produces the `0x21` witness via `xbt-sighash`;
-  `sign_p2wpkh_legacy_all` exists only to demonstrate the replay hazard. `rpc` is a
-  minimal node JSON-RPC client (node RPC is the chosen backend, since 164-byte headers
-  break stock Electrum clients). **Proven end-to-end** against a live Knots BLAKE2b
-  regtest node: the `0x21` spend is accepted and confirmed while the `0x01` twin is
-  also accepted (replayable) — see `regtest-evidence/WALLET-ROUNDTRIP.md`.
+- **`xbt-wallet/`** (new crate, signing + funding done): the XBT signing + chain
+  backend layer. `sign_p2wpkh_unified` produces the `0x21` witness via `xbt-sighash`;
+  `sign_p2wpkh_legacy_all` produces the BTC-leg `0x01` witness. `funding` is a
+  minimal single-key P2WPKH wallet — order-preserving coin selection, transaction
+  build, and per-leg signing — proven by funding a live swap's locks on both chains
+  (`xbt-swap/tests/wallet_handshake.rs`). `rpc` is a minimal node JSON-RPC client
+  (node RPC is the chosen backend, since 164-byte headers break stock Electrum
+  clients). **Proven end-to-end** against a live Knots BLAKE2b regtest node: the
+  `0x21` spend is accepted and confirmed while the `0x01` twin is also accepted
+  (replayable) — see `regtest-evidence/WALLET-ROUNDTRIP.md`.
 - **XBT wallet**: reuse `bitcoin-wallet`'s `BitcoinWallet` trait + BDK, parameterised
   for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
   Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
@@ -247,9 +250,10 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 - `xbt-chain/` crate: XBT identity + parameters + sighash constants, 16 tests passing.
 - `xbt-sighash/` crate: `SIGHASH_UNIFIED` digest, 4 tests passing incl. **all 166
   upstream vectors**.
-- `xbt-wallet/` crate: unified-sighash P2WPKH signing + node RPC client, 4 tests
-  passing, **plus an integration test proven against a live Knots BLAKE2b regtest node**
-  (`0x21` spend accepted & confirmed; `0x01` twin also accepted → replayable).
+- `xbt-wallet/` crate: unified-sighash P2WPKH signing + a minimal single-key funding
+  wallet (coin selection, build, per-leg sign) + node RPC client, **9 unit tests
+  passing**, **plus an integration test proven against a live Knots BLAKE2b regtest
+  node** (`0x21` spend accepted & confirmed; `0x01` twin also accepted → replayable).
 - `xbt-htlc/` crate: the P2WSH HTLC + claim/refund witnesses, 5 unit tests, **plus an
   integration test proven on the regtest node** (claim accepted+confirmed with the
   preimage; early refund rejected; mature refund accepted) — `regtest-evidence/HTLC-ROUNDTRIP.md` —
@@ -258,7 +262,8 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 - `xbt-swap/` crate: the BTC→XBT swap state machine (`BobState0..3`, `AliceState0..3`,
   `Message0..3`), **7 unit tests** (incl. seed-based key derivation and a pinned backup
   vector) + an offline JSON round-trip of every state/message + **a live two-node
-  handshake** (happy path and safe-abort refunds) — `regtest-evidence/STATE-MACHINE.md`.
+  handshake** (happy path and safe-abort refunds) **and a wallet-funded handshake**
+  (each side funds its HTLC from `xbt-wallet`) — `regtest-evidence/STATE-MACHINE.md`.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
 - Next: the libp2p transport for `Message0..3` + the chain-watching run-loop (Phase 4

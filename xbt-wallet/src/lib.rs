@@ -6,6 +6,9 @@
 //! ([`xbt_sighash`]) or it is replayable on Bitcoin.
 //!
 //! What lives here so far:
+//! - [`funding`] — a minimal single-key wallet that funds a swap HTLC: coin
+//!   selection, transaction building, and per-leg signing (XBT `0x21`, BTC
+//!   `0x01`).
 //! - [`sign_p2wpkh_unified`] — sign a segwit-v0 input with the opt-in unified
 //!   digest and produce the witness stack.
 //! - [`rpc`] — a tiny node JSON-RPC client (the chain backend; node RPC is
@@ -14,6 +17,7 @@
 //! The full `BitcoinWallet`-shaped interface (balance, UTXO selection, HTLC
 //! outputs, confirmation tracking) is the next Phase-1 step; see `XBT.md`.
 
+pub mod funding;
 pub mod rpc;
 
 use anyhow::{Context, Result};
