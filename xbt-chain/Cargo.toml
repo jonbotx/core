@@ -1,0 +1,13 @@
+[package]
+name = "xbt-chain"
+version = "0.1.0"
+edition = "2024"
+description = "XBT (Bitcoin Blake2b) chain identity and parameters for the BTC->XBT eigenwallet fork"
+license = "GPL-3.0"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

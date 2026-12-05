@@ -29,6 +29,7 @@ members = [
   "throttle",
   "tracing-ext",
   "utxo-ownership-proof",
+  "xbt-chain",
 ]
 
 [workspace.dependencies]

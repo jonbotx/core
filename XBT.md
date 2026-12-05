@@ -1,0 +1,190 @@
+# XBT — Bitcoin→XBT fork of eigenwallet
+
+**Goal:** a fork of eigenwallet in which the taker locks **BTC (SHA-256d Bitcoin)**
+and receives **XBT (Bitcoin Blake2b)** — i.e. the *counterparty asset* is changed
+from Monero (XMR) to XBT. Only this direction is in scope ("don't worry about the
+reverse direction"); the taker flow (`Bob`, `buy-xmr`) is the whole product.
+
+**Non-goals:** Monero support of any kind; the XBT→BTC (maker-sells) direction;
+porting Monero's Hermes/Apollo/subaddress machinery (it is deleted, not adapted).
+
+This document is the plan of record. Facts about XBT itself live in
+`XBT-CHAIN-NOTES.md` (project dir) and should be encoded by `xbt-chain/`.
+
+> Status: **plan + foundation.** See "Deliverables" at the bottom. Base is
+> upstream **5.1.0** (`93839a2d`, 2026-12-02), branch `xbt/btc-to-xbt`.
+
+---
+
+## 1. Why this is a protocol substitution, not a rename
+
+eigenwallet implements the COMIT **XMR↔BTC atomic swap** (arXiv 2101.12332 §3).
+The XMR leg is not a generic "second asset": it is built around Monero's *lack of
+scripts*. The two legs are cryptographically welded together by a **cross-curve
+DLEQ** (`swap-machine/src/common/mod.rs`, `CROSS_CURVE_PROOF_SYSTEM`) that binds a
+secp256k1 secret on the Bitcoin leg to an **ed25519** secret on the Monero leg
+(`S_a_monero`/`S_b_monero`, `s_a`/`s_b`, view keys `v`/`v_a`/`v_b`). Redeeming BTC
+reveals `s_a`; refunding/locking XMR reveals `s_b`; the XMR is a transfer to a
+stealth address derived from `s_a+s_b`.
+
+**XBT is a Bitcoin-lineage chain.** It shares Bitcoin's addresses, keys, signature
+algorithm, transaction and script formats — only the proof of work (SHA-256d →
+BLAKE2b, 164-byte headers) and the RDTS data limits differ. Crucially, **XBT is
+script-capable**, so the Monero-specific coupling is unnecessary. A BTC↔XBT swap
+is the classical **hash-time-locked contract (HTLC)** swap between two Bitcoin-like
+chains, and the XBT leg can reuse the very same script/tx primitives eigenwallet
+already uses on its Bitcoin leg (`swap-core/src/bitcoin/`).
+
+So "rip out all the Monero stuff" is correct, but it removes the *entire*
+cryptographic coupling and the XMR wallet; a new (simpler) coupling — a SHA-256
+hashlock — replaces it.
+
+### Recommended protocol: HTLC pair (BTC ↔ XBT)
+
+Roles keep eigenwallet's meaning: **Bob = taker** (has BTC, wants XBT, this app),
+**Alice = maker** (has XBT, wants BTC; runs the ASB-equivalent).
+
+1. Bob draws `s ←$ {0,1}^256`, `H = SHA256(s)`.
+2. Bob locks BTC in `HTLC_btc`:
+   *claim:* `<H> OP_SHA256 OP_EQUALVERIFY <Bob> OP_CHECKSIG`, **or**
+   *refund:* `<t_btc> OP_CSV OP_DROP <Bob> OP_CHECKSIG`.
+3. Alice locks XBT in `HTLC_xbt`:
+   *claim:* `<H> OP_SHA256 OP_EQUALVERIFY <Alice> OP_CHECKSIG`, **or**
+   *refund:* `<t_xbt> OP_CSV OP_DROP <Alice> OP_CHECKSIG`, with **`t_xbt < t_btc`**.
+4. Bob claims XBT with `(s, sig_Bob)`, publishing `s` on the XBT chain.
+5. Alice reads `s` from step 4 and claims BTC with `(s, sig_Alice)`.
+6. Fallbacks: if Bob never claims, both refund; if Alice never claims, Bob refunds
+   BTC after `t_btc` (and Alice can refund XBT after `t_xbt < t_btc`).
+
+Safety ordering (`t_xbt < t_btc`) is what makes it atomic: Alice always has time
+to claim BTC (step 5) before Bob could refund it, and Bob always has time to claim
+XBT before Alice could refund it.
+
+**Why not adapt the existing adaptor-signature design?** Because that design exists
+*only* to move a secret across a non-scriptable chain. Running it between two
+scriptable chains is more code and more audit surface for no benefit. The plan
+reuses eigenwallet's Bitcoin-side building blocks (`TxLock`/miniscript builder,
+timelock math, BDK wallet, electrum pool) for **both** legs; the adaptor-specific
+and cross-curve pieces are deleted.
+
+**Replay / `SIGHASH_UNIFIED`.** BTC and XBT share history to block 961632, so an
+ordinary signature is valid on both. The XBT leg is signed with **`SIGHASH_UNIFIED`**
+(hash-type byte **`0x21`**, opt-in) so an XBT-leg transaction cannot be replayed to
+BTC; BTC-leg transactions stay ordinary. Funding UTXOs are post-fork on each chain,
+so no other cross-chain replay applies. (rust-bitcoin 0.32/BDK do not know
+`SIGHASH_UNIFIED` → see §4 Phase 2.)
+
+**RDTS data limits.** HTLC scripts are far below the 256-byte push / 34-byte output
+limits. The **on-chain Apollo backup is dropped** (RDTS caps `OP_RETURN` at 83 bytes;
+the existing blob allows 1500) — local recovery only. This also satisfies backlog
+item 5.
+
+---
+
+## 2. What is removed (the whole Monero surface — from the 5.0.5 map)
+
+**Crates (delete):** `monero-wallet`, `monero-wallet-ng`, `monero-sys`,
+`monero-rpc-pool`, `monero-oxide-ext`, `monero-tests`, `monero-harness`; the
+`monero-oxide` git deps and the `monero-sys/monero` submodule; `swap-core/src/monero*`,
+`swap/src/monero*`, `swap/src/protocol/hermes.rs`.
+
+**Cryptography (delete/replace):** `CROSS_CURVE_PROOF_SYSTEM` and its Pedersen
+generators (`swap-machine/src/common/mod.rs`); the ed25519 halves of
+`swap-machine/src/bob/secret_keys.rs` (scopes `MONERO`); `private_key_from_secp256k1_scalar`
+(`swap-core/src/monero/primitives.rs`); `extract_monero_private_key*`
+(`full_refund.rs`, `partial_refund.rs`); `monero_oxide_ext` key types.
+
+**Protocol/state:** the Monero-typed payloads in `swap-machine/src/bob/{mod.rs,apollo.rs}`
+and `alice/mod.rs` (restore height, `TransferProof`, XMR tx objects, `hermes_*`),
+the `transfer_proof` / `encrypted_signature` / `cooperative_xmr_redeem_after_punish`
+p2p protocols, `Message0..4`'s Monero fields.
+
+**Persistence:** `swap-db/src/{bob,alice}.rs` Monero fields; the `monero_addresses`
+and `*_monero_*` migrations; `monero-sys/migrations`.
+
+**Config/UX:** `swap-env` `[monero]` config + `monero_*` env (daemon URL, node pool,
+trusted daemon, password, subaddresses, restore height); the CLI/Tauri commands
+`*_monero_*`/`buy_xmr` (`swap/src/cli/api/request.rs`, `src-tauri/src/commands.rs`);
+the whole GUI Monero wallet page and Monero swap-flow pages
+(`src-gui/.../pages/monero`, `components/modal/swap`, `MoneroAddressTextField`,
+`MoneroIcon`, …); `swap-feed`'s XMR/BTC rate → **XBT/BTC**.
+
+**Seed/backup:** the wallet seed is currently a **Monero mnemonic**
+(`swap/src/seed.rs::from_monero_wallet/from_mnemonic`). It becomes a Bitcoin-style
+(BIP-39) mnemonic or the raw 32-byte seed. Apollo (`apollo.rs`) is deleted (Phase 5).
+
+## 3. What is added
+
+- **`xbt-chain/`** (new crate, foundation done): XBT network identity & parameters —
+  activation height/hash, 164-byte header, `SIGHASH_UNIFIED`, RDTS limits, and a
+  `getdeploymentinfo`-based identity check. Chain-agnostic, no Monero/BDK deps.
+- **XBT wallet**: reuse `bitcoin-wallet`'s `BitcoinWallet` trait + BDK, parameterised
+  for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
+  Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
+  header**. `SIGHASH_UNIFIED` signing (§4 Phase 2).
+- **`swap-core/src/xbt/`**: HTLC script builders (P2WSH or Taproot) + the claim/refund
+  tx set, mirroring `swap-core/src/bitcoin/` but with hashlock conditions.
+- **New state machines**: Bob (taker) locks BTC → waits for XBT HTLC → claims XBT →
+  refund branch; Alice (maker) mirrors it. `Message0..4` replaced by an HTLC swap
+  message set on the existing `swap_setup` stream.
+- **XBT/BTC price feed** for maker quoting.
+
+---
+
+## 4. Phased migration
+
+Each phase leaves a compiling tree; nothing is deleted until its replacement exists.
+
+- **Phase 0 — foundation (this session).** `xbt-chain` crate (identity + params) +
+  this plan + `XBT-CHAIN-NOTES.md`. No behaviour change.
+- **Phase 1 — XBT wallet.** Add an XBT wallet built on `bitcoin-wallet`/BDK. Prove
+  it syncs/sends against a **Knots BLAKE2b regtest** node (`-testactivationheight=blake2b@20`,
+  `-blake2b_headline`). Decide backend (XBT Fulcrum/Electrum vs node RPC) and handle
+  164-byte headers in `electrum-pool`.
+- **Phase 2 — unified sighash signing.** rust-bitcoin 0.32/BDK do not implement
+  `SIGHASH_UNIFIED` (0x21). Options: (a) local patch/fork of rust-bitcoin's sighash;
+  (b) an in-tree signer that stamps and computes the unified digest. Verify against
+  the Knots regtest (`getrawtransaction` → first witness item ends `0x21`). **This is
+  the deepest dependency risk and should be de-risked early.**
+- **Phase 3 — HTLC script + tx layer.** `swap-core/src/xbt/`: hashlock lock scripts,
+  claim, refund, timelocks; property tests. Reuse `swap-core/src/bitcoin` idioms.
+- **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
+  for XBT (secp keys + XBT txs), new `Message0..4`, delete Hermes/DLEQ.
+- **Phase 5 — persistence + seed.** `swap-db` XBT schema + migrations; BIP-39/raw
+  seed; delete Apollo.
+- **Phase 6 — CLI/Tauri/GUI.** Replace Monero surfaces with XBT wallet + swap pages;
+  XBT node settings.
+- **Phase 7 — ASB/maker + price feed.** Maker holds XBT, quotes XBT/BTC.
+- **Phase 8 — end-to-end on two Knots regtests (BTC + XBT)**, then a self-hosted
+  mainnet maker.
+
+## 5. Testing
+
+- Unit: `xbt-chain` identity vectors; sighash vectors; HTLC script/SPEND tests.
+- Integration: Knots **BLAKE2b regtest** (`-testactivationheight=blake2b@20`,
+  `-blake2b_headline`, port 18443) for the XBT leg; a BTC regtest for the BTC leg;
+  drive a full Bob↔Alice swap between them.
+- Node binary available on-box (`knots-pr525/bitcoind`, x86-64 → run on the build VM
+  or under `xbuild` qemu).
+- Preserve evidence discipline: synthetic checks ≠ funded regtest ≠ live mainnet.
+
+## 6. Risks / open questions
+
+1. **`SIGHASH_UNIFIED` in Rust** (Phase 2) — no off-the-shelf support; biggest
+   unknown. A live-updated wallet that signs XBT-leg txs *without* it is replayable.
+2. **Light-client headers** — 164-byte headers break stock Electrum clients; needs an
+   XBT-aware server (Fulcrum) or node RPC. Node RPC is simplest to start.
+3. **Liquidity** — there are no XBT makers on eigenwallet's network. The maker is
+   self-hosted / point-to-point (accepted).
+4. **Seed/backup format change** — breaks compatibility with existing eigenwallet
+   wallets; acceptable for a fork (use a fresh seed).
+5. **Scope** — this is a from-scratch protocol; see the phase list. It is not a
+   relabel.
+
+## 7. Deliverables (this session)
+
+- Branch `xbt/btc-to-xbt` on the 5.1.0 base (local + `jonbotx/core`).
+- `xbt-chain/` crate: XBT identity + parameters, with tests.
+- This plan (`XBT.md`) and `XBT-CHAIN-NOTES.md`.
+- Backlog entry in `EIGEN-BACKLOG.md`.
+- Next: Phase 1 (XBT wallet vs Knots regtest).
