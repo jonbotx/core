@@ -25,7 +25,9 @@ use bitcoin::{
     TxIn, TxOut, Txid, Witness, transaction::Version,
 };
 use serde_json::json;
-use xbt_htlc::{Htlc, SignedWith, claim_witness, spent_output};
+use xbt_htlc::{
+    Htlc, SignedWith, claim_witness, refund_sequence, refund_witness, spent_output,
+};
 use xbt_wallet::rpc::Rpc;
 
 fn rpc(port_var: &str) -> Option<Rpc> {
@@ -252,5 +254,131 @@ fn btc_xbt_atomic_swap() -> Result<()> {
         );
     }
 
+    // ---- Safety path: Bob stalls, so both parties refund after their timelocks ----
+    let (btc_refund_txid, xbt_refund_txid) = refund_fallback(
+        &mut btc,
+        &mut xbt,
+        &btc_miner,
+        &xbt_miner,
+        alice,
+        bob,
+        t_btc,
+        t_xbt,
+    )?;
+    eprintln!("Fallback: Alice refunded XBT ({xbt_refund_txid}); Bob refunded BTC ({btc_refund_txid})");
+
     Ok(())
+}
+
+/// Bob never claims, so Alice refunds the XBT after `t_xbt` and Bob refunds the
+/// BTC after `t_btc`. Demonstrates both refund branches on the real nodes.
+#[allow(clippy::too_many_arguments)]
+fn refund_fallback(
+    btc: &mut Rpc,
+    xbt: &mut Rpc,
+    btc_miner: &str,
+    xbt_miner: &str,
+    alice: PublicKey,
+    bob: PublicKey,
+    t_btc: u16,
+    t_xbt: u16,
+) -> Result<(String, String)> {
+    let preimage = [0x33_u8; 32];
+    let payment_hash = Htlc::payment_hash_for(&preimage);
+    let btc_htlc = Htlc {
+        receiver_pubkey: alice,
+        sender_pubkey: bob,
+        payment_hash,
+        csv_delay: t_btc,
+    };
+    let xbt_htlc = Htlc {
+        receiver_pubkey: bob,
+        sender_pubkey: alice,
+        payment_hash,
+        csv_delay: t_xbt,
+    };
+
+    let (btc_outpoint, btc_value) = fund(
+        btc,
+        &btc_htlc.address(Network::Regtest),
+        Amount::from_sat(200_000),
+        btc_miner,
+    )?;
+    let (xbt_outpoint, xbt_value) = fund(
+        xbt,
+        &xbt_htlc.address(Network::Regtest),
+        Amount::from_sat(500_000),
+        xbt_miner,
+    )?;
+
+    // Mine past each delay, shortest (XBT) first.
+    xbt.call("generatetoaddress", json!([t_xbt, xbt_miner]))?;
+    btc.call("generatetoaddress", json!([t_btc, btc_miner]))?;
+
+    let xbt_refund_txid = refund(
+        xbt,
+        &xbt_htlc,
+        xbt_outpoint,
+        xbt_value,
+        &key(31), // Alice is the sender/refunder
+        SignedWith::Unified,
+        xbt_miner,
+    )?;
+    let btc_refund_txid = refund(
+        btc,
+        &btc_htlc,
+        btc_outpoint,
+        btc_value,
+        &key(32), // Bob is the sender/refunder
+        SignedWith::Legacy,
+        btc_miner,
+    )?;
+    Ok((btc_refund_txid, xbt_refund_txid))
+}
+
+/// Build, sign (refund path), broadcast and confirm a refund of `htlc`.
+#[allow(clippy::too_many_arguments)]
+fn refund(
+    rpc: &mut Rpc,
+    htlc: &Htlc,
+    outpoint: OutPoint,
+    value: Amount,
+    key: &PrivateKey,
+    signed_with: SignedWith,
+    miner: &str,
+) -> Result<String> {
+    let spent = vec![spent_output(value, htlc)];
+    let destination = Address::from_str(
+        rpc.call("getnewaddress", json!(["", "bech32"]))?
+            .as_str()
+            .unwrap(),
+    )?
+    .assume_checked();
+    let unsigned = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: outpoint,
+            script_sig: ScriptBuf::new(),
+            sequence: refund_sequence(htlc.csv_delay),
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: value - Amount::from_sat(1_000),
+            script_pubkey: destination.script_pubkey(),
+        }],
+    };
+    let header = unsigned.clone();
+    let mut tx = unsigned;
+    tx.input[0].witness = refund_witness(&header, 0, &spent, htlc, key, signed_with)?;
+
+    let hex_tx = hex::encode(serialize(&tx));
+    let accept = rpc.call("testmempoolaccept", json!([[hex_tx]]))?;
+    ensure!(accept[0]["allowed"] == json!(true), "refund not accepted: {accept}");
+    let txid = rpc.call("sendrawtransaction", json!([hex_tx]))?
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rpc.call("generatetoaddress", json!([1, miner]))?;
+    Ok(txid)
 }

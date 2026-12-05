@@ -53,19 +53,27 @@ Self-skips (green) unless both RPC ports are set.
 ## Captured output (2026-12-05)
 
 ```
-Bob locked BTC at f0c105317b02f4fdb3072815b50c4d347a30e7cfc7a2f61bebd5413c1851623e:0; Alice locked XBT at ab7fc850808154bc3be16d4ab977d624ce4178f803a76fbfcabca1ee9264d6b7:1
-Bob claimed XBT (0x21): 5360b5de5ff136585c50fd1b73b353671e13b0c9816e821f9ee528141d4a644e
-Alice claimed BTC (0x01): 91b5ed5e034418a8860b9f82ec73b1d027bf90cc2b327d00a4e1c0438e2ed275
+Bob locked BTC at 3369089708e432c39451b55325b59a4ffcbf32afebb2ff3a971703bd209ee121:1; Alice locked XBT at e0adc62ce6f4d6532ad21d2f35f8781c577ec7da0389d0ac05219876b494c473:1
+Bob claimed XBT (0x21): 204bf278d5cb3fc688b3081ae173274a1e02069066ec297ef997187acce1841c
+Alice claimed BTC (0x01): a5e560fbe36221ceb0c0d7a3ebdc59bb7a2c475cb90411dc02dea376e12110f7
+Fallback: Alice refunded XBT (ea5d31dd2c7ee35f378d8a80a24ec3512a919bfecbd392efe8021030eaa0a5cb); Bob refunded BTC (f04ca26483da42357554784aa9badd1bf394e3e2cd42fe08b09f97745e94fee1)
 test btc_xbt_atomic_swap ... ok
 ```
+
+The test runs **both** outcomes:
+
+* the happy path (above: Bob claims XBT, Alice claims BTC), and
+* the **safety path** — Bob stalls, so after the timelocks Alice refunds the XBT
+  (`0x21`) and Bob refunds the BTC (`0x01`). Both refunds are accepted and
+  confirmed, proving neither party can be stuck.
 
 ## What this establishes
 
 * The HTLC construction works on **both** chains; the XBT leg is replay-protected
   (`0x21`) and the BTC leg is ordinary (`0x01`).
 * The atomic-linkage works: the XBT claim reveals the preimage that unlocks BTC.
-* Both spend paths (and, separately in `HTLC-ROUNDTRIP.md`, the refund path with
-  its CSV timelock) are accepted by the real nodes under default Knots policy.
+* Both spend paths (claim **and** refund, with the CSV ordering `t_xbt < t_btc`)
+  are accepted by the real nodes under default Knots policy.
 
 What is **not** yet built: the production state machines, P2P message flow, and
 persistence (Phases 4–5). This test drives the swaps directly.
