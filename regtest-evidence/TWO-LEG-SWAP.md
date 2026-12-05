@@ -53,10 +53,12 @@ Self-skips (green) unless both RPC ports are set.
 ## Captured output (2026-12-05)
 
 ```
-Bob locked BTC at 3369089708e432c39451b55325b59a4ffcbf32afebb2ff3a971703bd209ee121:1; Alice locked XBT at e0adc62ce6f4d6532ad21d2f35f8781c577ec7da0389d0ac05219876b494c473:1
-Bob claimed XBT (0x21): 204bf278d5cb3fc688b3081ae173274a1e02069066ec297ef997187acce1841c
-Alice claimed BTC (0x01): a5e560fbe36221ceb0c0d7a3ebdc59bb7a2c475cb90411dc02dea376e12110f7
-Fallback: Alice refunded XBT (ea5d31dd2c7ee35f378d8a80a24ec3512a919bfecbd392efe8021030eaa0a5cb); Bob refunded BTC (f04ca26483da42357554784aa9badd1bf394e3e2cd42fe08b09f97745e94fee1)
+Bob locked BTC at a11bffdeae9a46bcc04e21bbd35ad11f945543190f27f02ec7b4e21f7474e2f4:1; Alice locked XBT at 437e7b20f496f354e744738ae865f9d0ef0c45971447714eb5909490d6a9d5a5:1
+Bob claimed XBT (0x21): 652c2cc7fe41e458881d1f240dace1d6bfbbf0a86267a41d5a49b109c701ce33
+Alice claimed BTC (0x01): 2b2b51b9b47d13595419940f7ccae08d77cb506b00d1d7d03bc947b85aa5b5b0
+Fallback: Alice refunded XBT (153aa7d3806555bc083743f0688f6cd24cb2c8842bb24559484b9b2dce91561d); Bob refunded BTC (6cec3214c787abe607d38c7c6a87af14ffc8bbc8641199fdb9c63760080747bd)
+on BTC, a 0x21 claim: [{"allowed":false,"reject-details":"mempool-script-verify-flag-failed (Signature opts in to the hardfork, which is not active here)",...}]
+on BTC, the 0x01 twin: [{"allowed":true,...}]
 test btc_xbt_atomic_swap ... ok
 ```
 
@@ -71,6 +73,10 @@ The test runs **both** outcomes:
 
 * The HTLC construction works on **both** chains; the XBT leg is replay-protected
   (`0x21`) and the BTC leg is ordinary (`0x01`).
+* **The replay protection is real**: the *same* HTLC funded on the BTC node
+  accepts the `0x01`-signed claim but **rejects** the `0x21`-signed twin with
+  `Signature opts in to the hardfork, which is not active here`. So an XBT-leg
+  signature can never be mined on the BTC chain.
 * The atomic-linkage works: the XBT claim reveals the preimage that unlocks BTC.
 * Both spend paths (claim **and** refund, with the CSV ordering `t_xbt < t_btc`)
   are accepted by the real nodes under default Knots policy.

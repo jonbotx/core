@@ -267,6 +267,76 @@ fn btc_xbt_atomic_swap() -> Result<()> {
     )?;
     eprintln!("Fallback: Alice refunded XBT ({xbt_refund_txid}); Bob refunded BTC ({btc_refund_txid})");
 
+    // ---- Replay protection: a 0x21-signed XBT spend is invalid on BTC ----
+    replay_protection(&mut btc, &btc_miner, alice, bob)?;
+
+    Ok(())
+}
+
+/// Fund the same HTLC shape on the BTC node and show that the **opt-in unified
+/// signature (`0x21`) is rejected** there, while the ordinary `0x01` signature
+/// is accepted. This is the property that makes the XBT leg non-replayable.
+fn replay_protection(btc: &mut Rpc, miner: &str, alice: PublicKey, bob: PublicKey) -> Result<()> {
+    let preimage = [0x42_u8; 32];
+    let htlc = Htlc {
+        receiver_pubkey: alice,
+        sender_pubkey: bob,
+        payment_hash: Htlc::payment_hash_for(&preimage),
+        csv_delay: 12,
+    };
+    let (outpoint, value) = fund(
+        btc,
+        &htlc.address(Network::Regtest),
+        Amount::from_sat(200_000),
+        miner,
+    )?;
+    let spent = vec![spent_output(value, &htlc)];
+    let destination = Address::from_str(
+        btc.call("getnewaddress", json!(["", "bech32"]))?
+            .as_str()
+            .unwrap(),
+    )?
+    .assume_checked();
+
+    let build = |signed_with: SignedWith| -> Result<String> {
+        let unsigned = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: value - Amount::from_sat(1_000),
+                script_pubkey: destination.script_pubkey(),
+            }],
+        };
+        let header = unsigned.clone();
+        let mut tx = unsigned;
+        tx.input[0].witness =
+            claim_witness(&header, 0, &spent, &htlc, &preimage, &key(31), signed_with)?;
+        Ok(hex::encode(serialize(&tx)))
+    };
+
+    let unified = build(SignedWith::Unified)?;
+    let accept = btc.call("testmempoolaccept", json!([[unified]]))?;
+    eprintln!("on BTC, a 0x21 claim: {accept}");
+    assert_eq!(
+        accept[0]["allowed"],
+        json!(false),
+        "a unified-signed spend must be invalid on BTC (replay protection)"
+    );
+
+    let legacy = build(SignedWith::Legacy)?;
+    let accept = btc.call("testmempoolaccept", json!([[legacy]]))?;
+    eprintln!("on BTC, the 0x01 twin: {accept}");
+    assert_eq!(
+        accept[0]["allowed"],
+        json!(true),
+        "the ordinary-signed twin is valid on BTC"
+    );
     Ok(())
 }
 
