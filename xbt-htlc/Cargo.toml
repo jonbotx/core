@@ -1,0 +1,16 @@
+[package]
+name = "xbt-htlc"
+version = "0.1.0"
+edition = "2024"
+description = "Hash-time-locked contract (HTLC) scripts and spends for the BTC<->XBT swap"
+license = "GPL-3.0"
+
+[dependencies]
+anyhow = { workspace = true }
+bitcoin = { workspace = true }
+xbt-sighash = { path = "../xbt-sighash" }
+
+[dev-dependencies]
+hex = { workspace = true }
+serde_json = { workspace = true }
+xbt-wallet = { path = "../xbt-wallet" }

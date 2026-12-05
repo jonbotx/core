@@ -15246,6 +15246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "xbt-htlc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bitcoin 0.32.8",
+ "hex",
+ "serde_json",
+ "xbt-sighash",
+ "xbt-wallet",
+]
+
+[[package]]
 name = "xbt-sighash"
 version = "0.1.0"
 dependencies = [

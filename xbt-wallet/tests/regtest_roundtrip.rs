@@ -31,6 +31,28 @@ fn rpc() -> Option<Rpc> {
     Some(Rpc::new("127.0.0.1", port.parse().unwrap(), &user, &pass))
 }
 
+/// Leave exactly one wallet loaded: `target`. Node wallet RPCs are ambiguous
+/// when several are loaded, so tests that share a node must not rely on order.
+fn ensure_only_wallet(rpc: &mut Rpc, target: &str) -> Result<()> {
+    if let Ok(wallets) = rpc.call("listwallets", json!([])) {
+        for name in wallets.as_array().into_iter().flatten() {
+            let name = name.as_str().unwrap();
+            if name != target {
+                let _ = rpc.call("unloadwallet", json!([name]));
+            }
+        }
+    }
+    // Create it (loads it) if new; otherwise it already exists on disk — load
+    // it, tolerating the case where it is already loaded.
+    if rpc
+        .call("createwallet", json!([target, false, false, "", false, false]))
+        .is_err()
+    {
+        let _ = rpc.call("loadwallet", json!([target]));
+    }
+    Ok(())
+}
+
 #[test]
 fn unified_signed_spend_is_accepted_and_legacy_is_replayable() -> Result<()> {
     let Some(mut rpc) = rpc() else {
@@ -47,10 +69,7 @@ fn unified_signed_spend_is_accepted_and_legacy_is_replayable() -> Result<()> {
 
     // Fund a bech32 (P2WPKH) address we hold the key for. A legacy
     // (non-descriptor) wallet so `dumpprivkey` returns the WIF.
-    let _ = rpc.call(
-        "createwallet",
-        json!(["xbtwallet", false, false, "", false, false]),
-    );
+    ensure_only_wallet(&mut rpc, "xbtwallet")?;
     let address = rpc.call("getnewaddress", json!(["", "bech32"]))?
         .as_str()
         .context("getnewaddress")?

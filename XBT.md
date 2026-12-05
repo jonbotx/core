@@ -127,6 +127,9 @@ the whole GUI Monero wallet page and Monero swap-flow pages
   `SIGHASH_UNIFIED` byte and digest layout. Chain-agnostic, no Monero/BDK deps.
 - **`xbt-sighash/`** (new crate, done): the `SIGHASH_UNIFIED` digest, a port of Knots
   `SignatureHashUnified`, validated against the 166 upstream test vectors.
+- **`xbt-htlc/`** (new crate, HTLC done & proven): the P2WSH hash-time-locked
+  contract and its claim/refund witnesses, with per-leg sighash selection
+  (`SignedWith::Legacy` for BTC, `SignedWith::Unified`/`0x21` for XBT).
 - **`xbt-wallet/`** (new crate, started): the XBT signing + chain-backend layer.
   `sign_p2wpkh_unified` produces the `0x21` witness via `xbt-sighash`;
   `sign_p2wpkh_legacy_all` exists only to demonstrate the replay hazard. `rpc` is a
@@ -138,8 +141,13 @@ the whole GUI Monero wallet page and Monero swap-flow pages
   for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
   Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
   header**. `SIGHASH_UNIFIED` signing (§4 Phase 2).
-- **`swap-core/src/xbt/`**: HTLC script builders (P2WSH or Taproot) + the claim/refund
-  tx set, mirroring `swap-core/src/bitcoin/` but with hashlock conditions.
+- **`swap-core/src/xbt/`** (or a standalone `xbt-htlc` crate, started): HTLC script
+  builders — P2WSH `IF <sha256(payment_hash)> … ELSE <csv_delay> CSV … ENDIF` — plus
+  claim (`[sig preimage 1 script]`) and refund (`[sig "" script]`) witnesses. Both legs
+  reuse the same construction; the XBT leg signs `0x21`. **Proven on a live Knots
+  BLAKE2b regtest node** (claim accepted+confirmed; early refund rejected; mature refund
+  accepted) — see `regtest-evidence/HTLC-ROUNDTRIP.md`. The eventual home is
+  `swap-core/src/xbt/`; it lives in its own crate now for fast iteration.
 - **New state machines**: Bob (taker) locks BTC → waits for XBT HTLC → claims XBT →
   refund branch; Alice (maker) mirrors it. `Message0..4` replaced by an HTLC swap
   message set on the existing `swap_setup` stream.
@@ -171,8 +179,13 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   stamps `0x20` and signs the digest. Remaining: the P2WSH/HTLC (Phase 3) and Taproot
   signing paths, and either wrapping BDK or patching rust-bitcoin so *all* wallet
   spends opt in. Also confirm a `0x21` tx is rejected on a BTC-chain node.
-- **Phase 3 — HTLC script + tx layer.** `swap-core/src/xbt/`: hashlock lock scripts,
-  claim, refund, timelocks; property tests. Reuse `swap-core/src/bitcoin` idioms.
+- **Phase 3 — HTLC script + tx layer.** *(Script + claim/refund spends: DONE & proven
+  on the XBT leg.)* `xbt-htlc` builds the P2WSH HTLC and the claim/refund witnesses and
+  was validated against a live Knots BLAKE2b regtest node (claim accepted+confirmed,
+  early refund rejected `non-BIP68-final`, mature refund accepted). Remaining: fold the
+  references into `swap-core/src/xbt/`, mirror the BTC leg's ordinary-sighash signing,
+  add full claim/refund/cancel/punish tx sets, fee handling, and property tests. Reuse
+  `swap-core/src/bitcoin` idioms.
 - **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
   for XBT (secp keys + XBT txs), new `Message0..4`, delete Hermes/DLEQ.
 - **Phase 5 — persistence + seed.** `swap-db` XBT schema + migrations; BIP-39/raw
@@ -218,7 +231,10 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 - `xbt-wallet/` crate: unified-sighash P2WPKH signing + node RPC client, 4 tests
   passing, **plus an integration test proven against a live Knots BLAKE2b regtest node**
   (`0x21` spend accepted & confirmed; `0x01` twin also accepted → replayable).
+- `xbt-htlc/` crate: the P2WSH HTLC + claim/refund witnesses, 5 unit tests, **plus an
+  integration test proven on the regtest node** (claim accepted+confirmed with the
+  preimage; early refund rejected; mature refund accepted) — `regtest-evidence/HTLC-ROUNDTRIP.md`.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
-- Next: fold signing into a `BitcoinWallet`-shaped XBT wallet, then Phase 3 (HTLC tx
-  layer) and Phase 4 (swap machine + p2p).
+- Next: fold the crates into the swap (`swap-core/src/xbt/`), then Phase 4 (swap
+  machine + p2p) and Phase 5 (persistence/seed).
