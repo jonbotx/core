@@ -31,6 +31,7 @@ members = [
   "utxo-ownership-proof",
   "xbt-chain",
   "xbt-sighash",
+  "xbt-wallet",
 ]
 
 [workspace.dependencies]

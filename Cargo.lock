@@ -15256,6 +15256,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xbt-wallet"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bitcoin 0.32.8",
+ "hex",
+ "serde_json",
+ "xbt-sighash",
+]
+
+[[package]]
 name = "xml-rs"
 version = "0.8.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
