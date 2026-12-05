@@ -179,13 +179,16 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   stamps `0x20` and signs the digest. Remaining: the P2WSH/HTLC (Phase 3) and Taproot
   signing paths, and either wrapping BDK or patching rust-bitcoin so *all* wallet
   spends opt in. Also confirm a `0x21` tx is rejected on a BTC-chain node.
-- **Phase 3 — HTLC script + tx layer.** *(Script + claim/refund spends: DONE & proven
-  on the XBT leg.)* `xbt-htlc` builds the P2WSH HTLC and the claim/refund witnesses and
-  was validated against a live Knots BLAKE2b regtest node (claim accepted+confirmed,
-  early refund rejected `non-BIP68-final`, mature refund accepted). Remaining: fold the
-  references into `swap-core/src/xbt/`, mirror the BTC leg's ordinary-sighash signing,
-  add full claim/refund/cancel/punish tx sets, fee handling, and property tests. Reuse
-  `swap-core/src/bitcoin` idioms.
+- **Phase 3 — HTLC script + tx layer.** *(Script + claim/refund spends + a full two-leg
+  swap: DONE & proven on regtest.)* `xbt-htlc` builds the P2WSH HTLC and the
+  claim/refund witnesses and was validated against a live Knots BLAKE2b regtest node
+  (claim accepted+confirmed, early refund rejected `non-BIP68-final`, mature refund
+  accepted). A **two-node BTC↔XBT atomic swap** also completes end to end
+  (`tests/two_leg_swap.rs`): Bob locks BTC, Alice locks XBT on the same hash, Bob claims
+  XBT (`0x21`) revealing the preimage, Alice claims BTC (`0x01`), both confirmed — see
+  `regtest-evidence/TWO-LEG-SWAP.md`. Remaining: fold the references into
+  `swap-core/src/xbt/`, mirror the BTC leg, add the full claim/refund/cancel/punish tx
+  sets, fee handling, and property tests. Reuse `swap-core/src/bitcoin` idioms.
 - **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
   for XBT (secp keys + XBT txs), new `Message0..4`, delete Hermes/DLEQ.
 - **Phase 5 — persistence + seed.** `swap-db` XBT schema + migrations; BIP-39/raw
@@ -233,7 +236,9 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   (`0x21` spend accepted & confirmed; `0x01` twin also accepted → replayable).
 - `xbt-htlc/` crate: the P2WSH HTLC + claim/refund witnesses, 5 unit tests, **plus an
   integration test proven on the regtest node** (claim accepted+confirmed with the
-  preimage; early refund rejected; mature refund accepted) — `regtest-evidence/HTLC-ROUNDTRIP.md`.
+  preimage; early refund rejected; mature refund accepted) — `regtest-evidence/HTLC-ROUNDTRIP.md` —
+  **and a two-node BTC↔XBT atomic swap that completes end to end** —
+  `regtest-evidence/TWO-LEG-SWAP.md`.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
 - Next: fold the crates into the swap (`swap-core/src/xbt/`), then Phase 4 (swap
