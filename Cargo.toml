@@ -32,6 +32,7 @@ members = [
   "xbt-chain",
   "xbt-htlc",
   "xbt-sighash",
+  "xbt-swap",
   "xbt-wallet",
 ]
 

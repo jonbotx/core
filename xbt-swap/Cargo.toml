@@ -1,0 +1,20 @@
+[package]
+name = "xbt-swap"
+version = "0.1.0"
+edition = "2024"
+description = "BTC -> XBT atomic-swap state machine (HTLC pair, no Monero)"
+license = "GPL-3.0"
+
+[dependencies]
+anyhow = { workspace = true }
+bitcoin = { workspace = true }
+serde = { workspace = true }
+swap-serde = { path = "../swap-serde" }
+uuid = { workspace = true, features = ["serde"] }
+xbt-htlc = { path = "../xbt-htlc" }
+xbt-sighash = { path = "../xbt-sighash" }
+
+[dev-dependencies]
+hex = { workspace = true }
+serde_json = { workspace = true }
+xbt-wallet = { path = "../xbt-wallet" }

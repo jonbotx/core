@@ -130,6 +130,11 @@ the whole GUI Monero wallet page and Monero swap-flow pages
 - **`xbt-htlc/`** (new crate, HTLC done & proven): the P2WSH hash-time-locked
   contract and its claim/refund witnesses, with per-leg sighash selection
   (`SignedWith::Legacy` for BTC, `SignedWith::Unified`/`0x21` for XBT).
+- **`xbt-swap/`** (new crate, machine core done & proven): the one-direction
+  BTC→XBT swap state machine (`BobState0..3`, `AliceState0..3`) over the HTLC pair,
+  with `Message0..3`, and a pure API (builds claim/refund spends, verifies locks).
+  Both states JSON-round-trip (persistence-ready) and a live two-node handshake
+  passes — `regtest-evidence/STATE-MACHINE.md`.
 - **`xbt-wallet/`** (new crate, started): the XBT signing + chain-backend layer.
   `sign_p2wpkh_unified` produces the `0x21` witness via `xbt-sighash`;
   `sign_p2wpkh_legacy_all` exists only to demonstrate the replay hazard. `rpc` is a
@@ -189,8 +194,15 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   `regtest-evidence/TWO-LEG-SWAP.md`. Remaining: fold the references into
   `swap-core/src/xbt/`, mirror the BTC leg, add the full claim/refund/cancel/punish tx
   sets, fee handling, and property tests. Reuse `swap-core/src/bitcoin` idioms.
-- **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
-  for XBT (secp keys + XBT txs), new `Message0..4`, delete Hermes/DLEQ.
+- **Phase 4 — swap machine + p2p.** *(Machine core: DONE & proven.)* A new
+  self-contained crate **`xbt-swap`** implements the one-direction BTC→XBT machine
+  (`BobState0..3`, `AliceState0..3`) over an HTLC pair, with `Message0..3` and no
+  Monero/DLEQ/Hermes/Apollo. It is pure (builds the claim/refund spends, verifies the
+  counterparty's lock; funding is the wallet's job). Proven by an offline JSON
+  round-trip of every state/message and by a live **two-node** handshake (happy path +
+  safe-abort refunds) — `regtest-evidence/STATE-MACHINE.md`. Remaining: the libp2p
+  transport for `Message0..3` (replacing the `/comit/xmr/btc/` swap_setup protocol) and
+  the chain-watching run-loop.
 - **Phase 5 — persistence + seed.** `swap-db` XBT schema + migrations; BIP-39/raw
   seed; delete Apollo.
 - **Phase 6 — CLI/Tauri/GUI.** Replace Monero surfaces with XBT wallet + swap pages;
@@ -239,7 +251,11 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   preimage; early refund rejected; mature refund accepted) — `regtest-evidence/HTLC-ROUNDTRIP.md` —
   **and a two-node BTC↔XBT atomic swap that completes end to end** —
   `regtest-evidence/TWO-LEG-SWAP.md`.
+- `xbt-swap/` crate: the BTC→XBT swap state machine (`BobState0..3`, `AliceState0..3`,
+  `Message0..3`), 3 unit tests + an offline JSON round-trip of every state/message +
+  **a live two-node handshake** (happy path and safe-abort refunds) —
+  `regtest-evidence/STATE-MACHINE.md`.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
-- Next: fold the crates into the swap (`swap-core/src/xbt/`), then Phase 4 (swap
-  machine + p2p) and Phase 5 (persistence/seed).
+- Next: the libp2p transport for `Message0..3` + the chain-watching run-loop (Phase 4
+  remainder), then Phase 5 (persistence/seed) and Phase 7 (wallets).

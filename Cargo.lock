@@ -15268,6 +15268,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "xbt-swap"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bitcoin 0.32.8",
+ "hex",
+ "serde",
+ "serde_json",
+ "swap-serde",
+ "uuid",
+ "xbt-htlc",
+ "xbt-sighash",
+ "xbt-wallet",
+]
+
+[[package]]
 name = "xbt-wallet"
 version = "0.1.0"
 dependencies = [
