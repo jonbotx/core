@@ -42,10 +42,12 @@
 
 pub mod alice;
 pub mod bob;
+pub mod keys;
 pub mod message;
 
 pub use alice::{AliceState0, AliceState1, AliceState2, AliceState3};
 pub use bob::{BobState0, BobState1, BobState2, BobState3};
+pub use keys::{Role, SwapKeys, derive_swap_keys};
 pub use message::{Message0, Message1, Message2, Message3};
 
 use anyhow::{Context as _, Result, ensure};

@@ -203,8 +203,12 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   safe-abort refunds) — `regtest-evidence/STATE-MACHINE.md`. Remaining: the libp2p
   transport for `Message0..3` (replacing the `/comit/xmr/btc/` swap_setup protocol) and
   the chain-watching run-loop.
-- **Phase 5 — persistence + seed.** `swap-db` XBT schema + migrations; BIP-39/raw
-  seed; delete Apollo.
+- **Phase 5 — persistence + seed.** *(Seed derivation: DONE.)* `xbt-swap/src/keys.rs`
+  derives every per-swap key from one seed plus the swap ID (HKDF-SHA256,
+  domain-separated by role and leg), so a swap is restorable from `(seed, swap_id)`
+  alone; the derivation is pinned by a stable-vector test because it is part of the
+  backup format. Remaining: the `swap-db` XBT schema + migrations (the states already
+  JSON-round-trip) and deleting Apollo.
 - **Phase 6 — CLI/Tauri/GUI.** Replace Monero surfaces with XBT wallet + swap pages;
   XBT node settings.
 - **Phase 7 — ASB/maker + price feed.** Maker holds XBT, quotes XBT/BTC.
@@ -252,9 +256,9 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
   **and a two-node BTC↔XBT atomic swap that completes end to end** —
   `regtest-evidence/TWO-LEG-SWAP.md`.
 - `xbt-swap/` crate: the BTC→XBT swap state machine (`BobState0..3`, `AliceState0..3`,
-  `Message0..3`), 3 unit tests + an offline JSON round-trip of every state/message +
-  **a live two-node handshake** (happy path and safe-abort refunds) —
-  `regtest-evidence/STATE-MACHINE.md`.
+  `Message0..3`), **7 unit tests** (incl. seed-based key derivation and a pinned backup
+  vector) + an offline JSON round-trip of every state/message + **a live two-node
+  handshake** (happy path and safe-abort refunds) — `regtest-evidence/STATE-MACHINE.md`.
 - This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
 - Next: the libp2p transport for `Message0..3` + the chain-watching run-loop (Phase 4

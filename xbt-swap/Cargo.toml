@@ -8,7 +8,9 @@ license = "GPL-3.0"
 [dependencies]
 anyhow = { workspace = true }
 bitcoin = { workspace = true }
+hkdf = "0.12"
 serde = { workspace = true }
+sha2 = { workspace = true }
 swap-serde = { path = "../swap-serde" }
 uuid = { workspace = true, features = ["serde"] }
 xbt-htlc = { path = "../xbt-htlc" }

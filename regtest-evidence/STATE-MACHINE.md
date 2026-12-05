@@ -34,6 +34,15 @@ Timelocks are ordered **`t_xbt < t_btc`**, which the code enforces at constructi
 (`0x21`) so it cannot be replayed to BTC; every BTC-leg spend uses ordinary
 `SIGHASH_ALL` (`0x01`).
 
+## Recoverable keys
+
+`xbt-swap/src/keys.rs` derives every per-swap key from a single seed plus the
+public swap ID (`HKDF-SHA256`, domain-separated by role `BOB`/`ALICE` and leg
+`BTC`/`XBT`), so a swap is restorable from `(seed, swap_id)` alone. The derivation
+is part of the backup format and is pinned by a **stable-vector unit test**, so an
+accidental change to the scheme is caught. (A swap ID must never be reused for a
+different swap.)
+
 ## What the tests prove
 
 Two independent test binaries:
