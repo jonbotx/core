@@ -9,7 +9,7 @@ reverse direction"); the taker flow (`Bob`, `buy-xmr`) is the whole product.
 porting Monero's Hermes/Apollo/subaddress machinery (it is deleted, not adapted).
 
 This document is the plan of record. Facts about XBT itself live in
-`XBT-CHAIN-NOTES.md` (project dir) and should be encoded by `xbt-chain/`.
+`XBT-CHAIN-NOTES.md` and should be encoded by `xbt-chain/`.
 
 > Status: **plan + foundation.** See "Deliverables" at the bottom. Base is
 > upstream **5.1.0** (`93839a2d`, 2026-12-02), branch `xbt/btc-to-xbt`.
@@ -67,12 +67,17 @@ reuses eigenwallet's Bitcoin-side building blocks (`TxLock`/miniscript builder,
 timelock math, BDK wallet, electrum pool) for **both** legs; the adaptor-specific
 and cross-curve pieces are deleted.
 
-**Replay / `SIGHASH_UNIFIED`.** BTC and XBT share history to block 961632, so an
-ordinary signature is valid on both. The XBT leg is signed with **`SIGHASH_UNIFIED`**
-(hash-type byte **`0x21`**, opt-in) so an XBT-leg transaction cannot be replayed to
-BTC; BTC-leg transactions stay ordinary. Funding UTXOs are post-fork on each chain,
-so no other cross-chain replay applies. (rust-bitcoin 0.32/BDK do not know
-`SIGHASH_UNIFIED` → see §4 Phase 2.)
+**Replay / `SIGHASH_UNIFIED`.** BTC and XBT share history to block 961631, so an
+ordinary (`0x01`) signature is valid on both. The XBT leg is signed with
+**`SIGHASH_UNIFIED`** (hash-type byte **`0x21`**) so an XBT-leg transaction cannot
+be replayed to BTC; BTC-leg transactions stay ordinary. **This is opt-in per
+signature and only the *wallet* enforces it** — verified in Knots and on a live
+regtest: post-fork the verifier does
+`if (unified_rules_active && (hash_type & 0x20)) { unified digest } else { legacy digest }`,
+so any XBT-leg input we sign with a plain `0x01` is replayable to BTC. Every XBT-leg
+spend must therefore opt in. Funding UTXOs are post-fork on each chain, so no other
+cross-chain replay applies. (rust-bitcoin 0.32/BDK do not know `SIGHASH_UNIFIED` →
+see §4 Phase 2.)
 
 **RDTS data limits.** HTLC scripts are far below the 256-byte push / 34-byte output
 limits. The **on-chain Apollo backup is dropped** (RDTS caps `OP_RETURN` at 83 bytes;
@@ -116,8 +121,10 @@ the whole GUI Monero wallet page and Monero swap-flow pages
 ## 3. What is added
 
 - **`xbt-chain/`** (new crate, foundation done): XBT network identity & parameters —
-  activation height/hash, 164-byte header, `SIGHASH_UNIFIED`, RDTS limits, and a
-  `getdeploymentinfo`-based identity check. Chain-agnostic, no Monero/BDK deps.
+  activation height/hash, 164-byte header, RDTS limits, coinbase maturity, and a
+  `getdeploymentinfo`-based identity check (the `blake2b` object is **top-level**,
+  not under `deployments`). Plus a `sighash` module recording the opt-in
+  `SIGHASH_UNIFIED` byte and digest layout. Chain-agnostic, no Monero/BDK deps.
 - **XBT wallet**: reuse `bitcoin-wallet`'s `BitcoinWallet` trait + BDK, parameterised
   for XBT (a second wallet instance / an `AssetChain` param). Backend = an XBT
   Electrum/Fulcrum server or the XBT node RPC; both must speak the **164-byte
@@ -135,17 +142,23 @@ the whole GUI Monero wallet page and Monero swap-flow pages
 
 Each phase leaves a compiling tree; nothing is deleted until its replacement exists.
 
-- **Phase 0 — foundation (this session).** `xbt-chain` crate (identity + params) +
-  this plan + `XBT-CHAIN-NOTES.md`. No behaviour change.
+- **Phase 0 — foundation (done).** `xbt-chain` crate (identity + params + sighash
+  constants, 16 unit tests) + this plan + `XBT-CHAIN-NOTES.md` + `regtest-evidence/`.
+  Verified against a live Knots BLAKE2b regtest node. No behaviour change.
 - **Phase 1 — XBT wallet.** Add an XBT wallet built on `bitcoin-wallet`/BDK. Prove
   it syncs/sends against a **Knots BLAKE2b regtest** node (`-testactivationheight=blake2b@20`,
   `-blake2b_headline`). Decide backend (XBT Fulcrum/Electrum vs node RPC) and handle
   164-byte headers in `electrum-pool`.
-- **Phase 2 — unified sighash signing.** rust-bitcoin 0.32/BDK do not implement
-  `SIGHASH_UNIFIED` (0x21). Options: (a) local patch/fork of rust-bitcoin's sighash;
-  (b) an in-tree signer that stamps and computes the unified digest. Verify against
-  the Knots regtest (`getrawtransaction` → first witness item ends `0x21`). **This is
-  the deepest dependency risk and should be de-risked early.**
+- **Phase 2 — unified sighash signing.** rust-bitcoin 0.32/BDK compute only the
+  legacy/BIP143 digest and stamp `0x01`; there is **no** off-the-shelf `SIGHASH_UNIFIED`.
+  Options: (a) local patch/fork of rust-bitcoin's sighash; (b) an in-tree signer that
+  stamps `0x20` and computes the unified digest. The digest is a single-SHA256 tagged
+  preimage, tag `"UnifiedSighash"`, laid out like BIP341 (5-byte locktime, per-input
+  aggregates incl. **spent amounts** — which also closes CVE-2020-14199 — a script-type
+  separator, etc.); the layout and constants are recorded in `xbt-chain/src/sighash.rs`.
+  Verify against the Knots regtest: `getrawtransaction … true` → first witness item
+  ends `0x21`, and the tx is rejected on a BTC-chain node. **Deepest dependency risk;
+  de-risk before Phase 3.**
 - **Phase 3 — HTLC script + tx layer.** `swap-core/src/xbt/`: hashlock lock scripts,
   claim, refund, timelocks; property tests. Reuse `swap-core/src/bitcoin` idioms.
 - **Phase 4 — swap machine + p2p.** Rewrite `swap-machine/src/{bob,alice}` payloads
@@ -184,7 +197,7 @@ Each phase leaves a compiling tree; nothing is deleted until its replacement exi
 ## 7. Deliverables (this session)
 
 - Branch `xbt/btc-to-xbt` on the 5.1.0 base (local + `jonbotx/core`).
-- `xbt-chain/` crate: XBT identity + parameters, with tests.
-- This plan (`XBT.md`) and `XBT-CHAIN-NOTES.md`.
+- `xbt-chain/` crate: XBT identity + parameters + sighash constants, 16 tests passing.
+- This plan (`XBT.md`), `XBT-CHAIN-NOTES.md`, and `regtest-evidence/` (all in-repo).
 - Backlog entry in `EIGEN-BACKLOG.md`.
-- Next: Phase 1 (XBT wallet vs Knots regtest).
+- Next: Phase 1 (XBT wallet vs Knots regtest), then Phase 2 (unified sighash).
