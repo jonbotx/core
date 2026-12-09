@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GUI: The Bitcoin deposit address now advances as soon as a payment to it is seen,
   instead of only on the next app start. The wallet page also has a "New address" button
   to advance it on demand.
+- GUI: A swap and a Bitcoin withdrawal can now use a fee rate you set in sat/vB
+  instead of the automatic estimate. Leave the field empty to keep estimating.
+  A swap is refused up front, with the range of rates it supports, when the rate
+  you enter is outside it.
 
 ## [5.1.0] - 2026-12-02
 

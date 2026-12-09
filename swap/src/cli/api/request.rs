@@ -67,6 +67,16 @@ pub struct BuyXmrArgs {
     /// The swap setup is aborted if the maker offers more than this many percent
     /// less Monero than the quote the user accepted implies.
     pub max_offer_difference_to_quote_percent: u32,
+    /// A fixed fee rate for the lock transaction, in satoshis per virtual byte.
+    /// `None` estimates the rate from the network.
+    ///
+    /// The maker rejects setup when the lock transaction pays less than half of
+    /// its own estimate, so a rate far below the current estimate cannot work.
+    /// [`ensure_swap_fee_rate_is_accepted`] refuses such a rate up front instead
+    /// of starting a swap that setup would reject.
+    #[typeshare(serialized_as = "Option<number>")]
+    #[serde(default)]
+    pub fee_rate_sat_per_vb: Option<u32>,
 }
 
 impl Request for BuyXmrArgs {
@@ -148,6 +158,11 @@ pub struct WithdrawBtcArgs {
     #[typeshare(serialized_as = "string")]
     #[serde(with = "swap_serde::bitcoin::address_serde")]
     pub address: bitcoin::Address,
+    /// A fixed withdrawal fee rate in satoshis per virtual byte.
+    /// `None` estimates the rate from the network.
+    #[typeshare(serialized_as = "Option<number>")]
+    #[serde(default)]
+    pub fee_rate_sat_per_vb: Option<u32>,
 }
 
 #[typeshare]
@@ -1091,6 +1106,7 @@ pub async fn buy_xmr(
         monero_receive_pool,
         enable_apollo,
         max_offer_difference_to_quote_percent,
+        fee_rate_sat_per_vb,
     } = buy_xmr;
 
     let config = context.try_get_config().await?;
@@ -1105,6 +1121,16 @@ pub async fn buy_xmr(
     bob::apollo::assert_monero_receive_pool_fits(&monero_receive_pool)?;
 
     let bitcoin_wallet = context.try_get_bitcoin_wallet().await?;
+
+    // Price the lock transaction with the rate the user asked for, if any. A
+    // rate the maker will not accept is refused here rather than at setup.
+    let fee_rate_override = bitcoin_fee_rate(fee_rate_sat_per_vb)?;
+    if let Some(rate) = fee_rate_override {
+        ensure_swap_fee_rate_is_accepted(bitcoin_wallet.as_ref(), rate).await?;
+    }
+    bitcoin_wallet
+        .set_fee_rate_override(fee_rate_override)
+        .await;
 
     let bitcoin_change_address = match bitcoin_change_address {
         Some(addr) => addr
@@ -1515,8 +1541,17 @@ pub async fn withdraw_btc(
     withdraw_btc: WithdrawBtcArgs,
     context: Arc<Context>,
 ) -> Result<WithdrawBtcResponse> {
-    let WithdrawBtcArgs { address, amount } = withdraw_btc;
+    let WithdrawBtcArgs {
+        address,
+        amount,
+        fee_rate_sat_per_vb,
+    } = withdraw_btc;
     let bitcoin_wallet = context.try_get_bitcoin_wallet().await?;
+
+    // A fixed rate prices both the sweep and the change output of a partial send.
+    bitcoin_wallet
+        .set_fee_rate_override(bitcoin_fee_rate(fee_rate_sat_per_vb)?)
+        .await;
 
     let (txid, amount) = bitcoin_wallet::withdraw(bitcoin_wallet.as_ref(), address, amount).await?;
 
@@ -1524,6 +1559,67 @@ pub async fn withdraw_btc(
         txid: txid.to_string(),
         amount,
     })
+}
+
+/// Turn a user-entered fee rate in satoshis per virtual byte into a
+/// [`::bitcoin::FeeRate`]. `None` goes back to estimating the rate.
+fn bitcoin_fee_rate(sat_per_vb: Option<u32>) -> Result<Option<::bitcoin::FeeRate>> {
+    sat_per_vb
+        .map(|sat_per_vb| {
+            ::bitcoin::FeeRate::from_sat_per_vb(u64::from(sat_per_vb))
+                .context("Bitcoin fee rate is too high")
+        })
+        .transpose()
+}
+
+/// Refuse a swap fee rate the swap will not accept.
+///
+/// The rate the user sets prices the transactions *we* build: the lock
+/// transaction, the Apollo output and the withdrawals. The maker rejects a lock
+/// transaction that pays less than half its own estimate
+/// ([`swap_machine::common::sanity_check_transaction_fee_floor`]), so a rate
+/// below half the estimate fails setup; a rate above three times the estimate is
+/// out of the protocol's sanity range and would be clamped by our own fee cap
+/// anyway. Both sides estimate the rate from the same network, so our own
+/// estimate is the best stand-in for the maker's, and
+/// [`bitcoin_wallet::Wallet::swap_fee_rate`] never sees the override, so the
+/// negotiated rate keeps the network estimate. A rate outside that range would
+/// either be rejected at setup or quietly clamped, so we refuse it up front
+/// instead of starting a swap that cannot complete as asked.
+async fn ensure_swap_fee_rate_is_accepted(
+    bitcoin_wallet: &bitcoin_wallet::Wallet,
+    chosen: ::bitcoin::FeeRate,
+) -> Result<()> {
+    let estimate = bitcoin::SwapFeeRate::from_estimate(bitcoin_wallet.swap_fee_rate().await?)?;
+    // The lower bound is the maker's lock-fee floor (half its estimate, which
+    // `sanity_check_transaction_fee_floor` enforces); the upper bound is the
+    // protocol's rate sanity cap. We cannot call
+    // `swap_machine::common::swap_fee_limits` here because it needs the swap
+    // amount, but the rate bounds do not depend on the amount. Note its minimum
+    // is a quarter of the estimate as of 5.0.6 - that bound governs the
+    // *negotiated* rate, which our override does not feed, so the lock-fee floor
+    // below is the one that matters here.
+    let min =
+        bitcoin::SwapFeeRate((estimate.0 / 2 + estimate.0 % 2).max(bitcoin::SwapFeeRate::MIN.0));
+    let max = bitcoin::SwapFeeRate(
+        estimate
+            .0
+            .checked_mul(3)
+            .context("Swap fee rate limit overflow")?,
+    );
+    let chosen = bitcoin::SwapFeeRate::from_estimate(chosen)?;
+
+    if chosen.0 < min.0 || chosen.0 > max.0 {
+        // Swap fee rates are in sat/kvB; the user thinks in sat/vB.
+        bail!(
+            "A swap can only use a Bitcoin fee rate between {} and {} sat/vB right now, but you entered {} sat/vB. Adjust the fee rate or leave it empty to estimate automatically.",
+            min.0.div_ceil(1_000),
+            max.0 / 1_000,
+            chosen.0 / 1_000,
+        );
+    }
+
+    Ok(())
 }
 
 #[tracing::instrument(fields(method = "get_balance"), skip(context))]

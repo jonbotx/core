@@ -67,6 +67,9 @@ export interface SettingsState {
   hasClearedLogsOnUpgrade: boolean;
   /// "Backup data on chain" (Apollo). On by default. Applies to new swaps only.
   enableApolloV2: boolean;
+  /// A fixed Bitcoin fee rate in sat/vB for swaps and withdrawals.
+  /// null estimates the rate from the network.
+  bitcoinFeeRate: number | null;
 }
 
 export enum RedeemPolicy {
@@ -151,6 +154,7 @@ const initialState: SettingsState = {
   lastAppliedDefaultRendezvousPointsV1: null,
   hasClearedLogsOnUpgrade: false,
   enableApolloV2: true,
+  bitcoinFeeRate: null,
 };
 
 const alertsSlice = createSlice({
@@ -188,6 +192,9 @@ const alertsSlice = createSlice({
     },
     setEnableApollo(slice, action: PayloadAction<boolean>) {
       slice.enableApolloV2 = action.payload;
+    },
+    setBitcoinFeeRate(slice, action: PayloadAction<number | null>) {
+      slice.bitcoinFeeRate = action.payload;
     },
     setFiatCurrency(slice, action: PayloadAction<FiatCurrency>) {
       slice.fiatCurrency = action.payload;
@@ -398,6 +405,7 @@ export const {
   resetSettings,
   setFetchFiatPrices,
   setEnableApollo,
+  setBitcoinFeeRate,
   setFiatCurrency,
   setTorEnabled,
   setAllowOnionDials,

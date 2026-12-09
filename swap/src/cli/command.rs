@@ -147,7 +147,13 @@ async fn apply_defaults(
                 .build(context.clone())
                 .await?;
 
-            WithdrawBtcArgs { amount, address }.request(context).await?;
+            WithdrawBtcArgs {
+                amount,
+                address,
+                fee_rate_sat_per_vb: None,
+            }
+            .request(context)
+            .await?;
         }
         CliCommand::Resume {
             swap_id: SwapId { swap_id },

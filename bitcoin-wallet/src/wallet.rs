@@ -196,6 +196,9 @@ pub struct Wallet<Persister = Connection, C = Client> {
     ///
     /// They belong to transactions that exist already and must stay valid, for example an Apollo transaction.
     unspendable: Arc<SyncMutex<HashSet<bitcoin::OutPoint>>>,
+    /// A fixed fee rate the user asked for, in place of the online estimate.
+    /// `None` means "estimate automatically". All clones share it.
+    fee_rate_override: Arc<TokioRwLock<Option<FeeRate>>>,
 }
 
 /// This is our wrapper around a bdk electrum client.
@@ -700,6 +703,7 @@ impl Wallet {
             target_block,
             xprivkey,
             unspendable: Arc::default(),
+            fee_rate_override: Arc::default(),
         })
     }
 
@@ -761,6 +765,7 @@ impl Wallet {
             target_block,
             xprivkey,
             unspendable: Arc::default(),
+            fee_rate_override: Arc::default(),
         };
 
         Ok(wallet)
@@ -2212,6 +2217,32 @@ where
             .max(self.combined_min_relay_fee().await?))
     }
 
+    /// Returns the fee rate a user explicitly asked for, if any.
+    ///
+    /// `None` means the rate is estimated from the network.
+    pub async fn fee_rate_override(&self) -> Option<FeeRate> {
+        *self.fee_rate_override.read().await
+    }
+
+    /// Fixes the fee rate used for the transactions this wallet creates, in place
+    /// of the online estimate. `None` goes back to estimating the rate.
+    ///
+    /// Use this for the transactions the user pays for directly (the swap lock
+    /// transaction, the Apollo output and wallet withdrawals). It does not affect
+    /// [`Self::swap_fee_rate`], which feeds the swap's fee negotiation.
+    pub async fn set_fee_rate_override(&self, rate: Option<FeeRate>) {
+        *self.fee_rate_override.write().await = rate;
+    }
+
+    /// The rate to price our own transactions with: the user's override when one
+    /// is set, otherwise the automatic estimate.
+    async fn effective_fee_rate(&self) -> Result<FeeRate> {
+        match *self.fee_rate_override.read().await {
+            Some(rate) => Ok(rate),
+            None => self.combined_fee_rate().await,
+        }
+    }
+
     /// Estimate total tx fee for a pre-defined target block based on the
     /// transaction weight. The max fee cannot be more than MAX_PERCENTAGE_FEE
     /// of amount
@@ -2230,7 +2261,7 @@ where
         weight: Weight,
         transfer_amount: Option<bitcoin::Amount>,
     ) -> Result<bitcoin::Amount> {
-        let fee_rate = self.combined_fee_rate().await?;
+        let fee_rate = self.effective_fee_rate().await?;
         let min_relay_fee = self.combined_min_relay_fee().await?;
 
         estimate_fee(weight, transfer_amount, fee_rate, min_relay_fee)
@@ -2238,12 +2269,18 @@ where
 
     /// Estimates the total fee for a transaction of the given weight to confirm within
     /// `target_block` blocks. The configured target is not used.
+    ///
+    /// A fee rate the user asked for applies here too, so the target is ignored
+    /// while an override is set.
     pub async fn estimate_fee_for_target(
         &self,
         weight: Weight,
         target_block: u32,
     ) -> Result<bitcoin::Amount> {
-        let fee_rate = self.combined_fee_rate_for_target(target_block).await?;
+        let fee_rate = match *self.fee_rate_override.read().await {
+            Some(rate) => rate,
+            None => self.combined_fee_rate_for_target(target_block).await?,
+        };
         let min_relay_fee = self.combined_min_relay_fee().await?;
 
         estimate_fee(weight, None, fee_rate, min_relay_fee)
@@ -3735,6 +3772,7 @@ impl TestWalletBuilder {
             target_block: 1,
             xprivkey: self.key,
             unspendable: Arc::default(),
+            fee_rate_override: Arc::default(),
         };
 
         let mut locked_wallet = wallet.wallet.try_lock().unwrap();
@@ -4367,6 +4405,39 @@ mod address_reuse_tests {
         // A one-time address must never be offered as the receive address.
         let one_time = wallet.new_address().await?;
         assert_ne!(wallet.next_unused_address().await?, one_time);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod fee_rate_override_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_users_fee_rate_prices_our_transactions() -> Result<()> {
+        let wallet = TestWalletBuilder::new(1_000_000).build().await;
+        let weight = Weight::from_wu(400);
+
+        // Without an override we use the estimate (1 sat/vB in this test wallet).
+        assert!(wallet.fee_rate_override().await.is_none());
+        let automatic = wallet.estimate_fee(weight, None).await?;
+
+        let requested = FeeRate::from_sat_per_vb(50).unwrap();
+        wallet.set_fee_rate_override(Some(requested)).await;
+        assert_eq!(wallet.fee_rate_override().await, Some(requested));
+        assert!(
+            wallet.estimate_fee(weight, None).await? > automatic,
+            "an override must change the fee we pay"
+        );
+        // The swap's fee negotiation keeps its own estimate.
+        assert_eq!(
+            wallet.swap_fee_rate().await?,
+            FeeRate::from_sat_per_vb(1).unwrap()
+        );
+
+        // Clearing it goes back to the estimate.
+        wallet.set_fee_rate_override(None).await;
+        assert_eq!(wallet.estimate_fee(weight, None).await?, automatic);
         Ok(())
     }
 }

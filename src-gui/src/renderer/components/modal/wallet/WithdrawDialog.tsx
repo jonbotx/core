@@ -7,6 +7,8 @@ import AddressInputPage from "./pages/AddressInputPage";
 import BtcTxInMempoolPageContent from "./pages/BitcoinWithdrawTxInMempoolPage";
 import WithdrawDialogContent from "./WithdrawDialogContent";
 import { isContextWithBitcoinWallet } from "models/tauriModelExt";
+import { useAppDispatch, useAppSelector } from "store/hooks";
+import { setBitcoinFeeRate } from "store/features/settingsSlice";
 
 export default function WithdrawDialog({
   open,
@@ -15,6 +17,10 @@ export default function WithdrawDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const dispatch = useAppDispatch();
+  const bitcoinFeeRate = useAppSelector(
+    (state) => state.settings.bitcoinFeeRate,
+  );
   const [pending, setPending] = useState(false);
   const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
   const [withdrawAddressValid, setWithdrawAddressValid] = useState(false);
@@ -41,6 +47,8 @@ export default function WithdrawDialog({
             setWithdrawAddress={setWithdrawAddress}
             withdrawAddress={withdrawAddress}
             setWithdrawAddressValid={setWithdrawAddressValid}
+            feeRate={bitcoinFeeRate}
+            setFeeRate={(rate) => dispatch(setBitcoinFeeRate(rate))}
           />
         )}
       </WithdrawDialogContent>

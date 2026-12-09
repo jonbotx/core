@@ -2,9 +2,16 @@ import { Box, Button, Skeleton } from "@mui/material";
 import { buyXmr } from "renderer/rpc";
 import { useSnackbar } from "notistack";
 import SearchIcon from "@mui/icons-material/Search";
+import BitcoinFeeRateTextField from "renderer/components/inputs/BitcoinFeeRateTextField";
+import { setBitcoinFeeRate } from "store/features/settingsSlice";
+import { useAppDispatch, useAppSelector } from "store/hooks";
 
 export default function InitPage() {
   const { enqueueSnackbar } = useSnackbar();
+  const dispatch = useAppDispatch();
+  const bitcoinFeeRate = useAppSelector(
+    (state) => state.settings.bitcoinFeeRate,
+  );
 
   async function init() {
     try {
@@ -70,14 +77,33 @@ export default function InitPage() {
           pointerEvents: "none",
         }}
       >
-        <Button
-          variant="contained"
-          size="large"
-          sx={{ pointerEvents: "auto" }}
-          endIcon={<SearchIcon />}
+        <Box
+          sx={{
+            pointerEvents: "auto",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 2,
+            width: "min(22rem, 90%)",
+          }}
+          // Otherwise a click inside the field starts the swap.
+          onClick={(event) => event.stopPropagation()}
         >
-          Click to view offers
-        </Button>
+          <BitcoinFeeRateTextField
+            fullWidth
+            feeRate={bitcoinFeeRate}
+            onFeeRateChange={(rate) => dispatch(setBitcoinFeeRate(rate))}
+            helperText="sat/vB for the swap's Bitcoin transaction. Leave empty to estimate automatically."
+          />
+          <Button
+            variant="contained"
+            size="large"
+            endIcon={<SearchIcon />}
+            onClick={init}
+          >
+            Click to view offers
+          </Button>
+        </Box>
       </Box>
     </Box>
   );

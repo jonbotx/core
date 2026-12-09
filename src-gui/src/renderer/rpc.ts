@@ -235,6 +235,9 @@ export async function buyXmr() {
     enable_apollo: state.settings.enableApolloV2,
     max_offer_difference_to_quote_percent:
       MAX_OFFER_DIFFERENCE_TO_QUOTE_PERCENT,
+    // A fixed Bitcoin fee rate (sat/vB) when the user set one, otherwise the
+    // backend estimates it from the network.
+    fee_rate_sat_per_vb: state.settings.bitcoinFeeRate ?? undefined,
   });
 }
 
@@ -401,6 +404,10 @@ export async function sweepBtc(address: string): Promise<string> {
     {
       address,
       amount: undefined,
+      // A fixed fee rate (sat/vB) when the user set one, otherwise the backend
+      // estimates it from the network.
+      fee_rate_sat_per_vb:
+        store.getState().settings.bitcoinFeeRate ?? undefined,
     },
   );
 
