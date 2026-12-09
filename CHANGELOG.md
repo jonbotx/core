@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - GUI + CLI + ASB: Reveal a fresh Bitcoin address instead of reusing one.
   The wallet no longer hands out the same address until a payment to it is seen, which also fixes the redeem and punish addresses (and the change and Apollo addresses) occasionally being equal.
+- GUI: The Bitcoin deposit address now advances as soon as a payment to it is seen,
+  instead of only on the next app start. The wallet page also has a "New address" button
+  to advance it on demand.
 
 ## [5.1.0] - 2026-12-02
 

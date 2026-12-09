@@ -30,7 +30,10 @@ import {
   addFeedbackId,
   setConversation,
 } from "store/features/conversationsSlice";
-import { setBitcoinAddress } from "store/features/bitcoinWalletSlice";
+import {
+  setBitcoinAddress,
+  setBitcoinBalance,
+} from "store/features/bitcoinWalletSlice";
 import { createSwapInfoUpdater } from "store/middleware/swapInfoUpdater";
 
 // Create a Map to store throttled functions per swap_id
@@ -171,6 +174,22 @@ export function createMainListeners() {
         action.payload.swap_id,
       );
       throttledUpdater();
+    },
+  });
+
+  // Whenever the Bitcoin balance changes, re-read the receive address. The
+  // address stays the same until a payment to it has been seen and indexed, so
+  // this is cheap and idempotent, but it keeps the wallet page up to date
+  // without the user having to restart the app.
+  listener.startListening({
+    actionCreator: setBitcoinBalance,
+    effect: async () => {
+      try {
+        const address = await getBitcoinAddress();
+        store.dispatch(setBitcoinAddress(address));
+      } catch (error) {
+        logger.error("Failed to refresh the Bitcoin address", error);
+      }
     },
   });
 

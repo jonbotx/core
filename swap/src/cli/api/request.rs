@@ -296,6 +296,26 @@ impl Request for GetBitcoinAddressArgs {
     }
 }
 
+// GetNewBitcoinAddress
+#[typeshare]
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GetNewBitcoinAddressArgs;
+
+impl Request for GetNewBitcoinAddressArgs {
+    type Response = GetBitcoinAddressResponse;
+
+    async fn request(self, ctx: Arc<Context>) -> Result<Self::Response> {
+        let bitcoin_wallet = ctx.try_get_bitcoin_wallet().await?;
+
+        // Marks the address that is currently shown as used and hands out the
+        // next unused one, so the user can move on without waiting for a
+        // payment to arrive.
+        let address = bitcoin_wallet.reserve_new_address().await?;
+
+        Ok(GetBitcoinAddressResponse { address })
+    }
+}
+
 // GetHistory
 #[typeshare]
 #[derive(Serialize, Deserialize, Debug)]

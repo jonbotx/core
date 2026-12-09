@@ -335,6 +335,14 @@ export async function getBitcoinAddress() {
   return response.address;
 }
 
+export async function getNewBitcoinAddress() {
+  const response = await invokeNoArgs<GetBitcoinAddressResponse>(
+    "get_new_bitcoin_address",
+  );
+
+  return response.address;
+}
+
 export async function getAllSwapInfos() {
   const response =
     await invokeNoArgs<GetSwapInfoResponse[]>("get_swap_infos_all");

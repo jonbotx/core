@@ -1731,6 +1731,26 @@ where
         Ok(address)
     }
 
+    /// Reserves the current receive address and returns a fresh one.
+    ///
+    /// The address returned by [`Self::next_unused_address`] right now is
+    /// marked as used, so it is not offered again, and the next unused address
+    /// is returned. This lets the user advance the receive address on demand.
+    pub async fn reserve_new_address(&self) -> Result<Address> {
+        let mut wallet = self.wallet.lock().await;
+
+        let current = wallet.next_unused_address(KeychainKind::External).index;
+        wallet.mark_used(KeychainKind::External, current);
+
+        let address = wallet.next_unused_address(KeychainKind::External).address;
+
+        // Persist the reservation so the address is not offered again.
+        let mut persister = self.persister.lock().await;
+        wallet.persist(&mut persister)?;
+
+        Ok(address)
+    }
+
     /// Builds a partially signed transaction that sends
     /// the given amount to the given address.
     /// The fee is calculated based on the weight of the transaction
@@ -4331,12 +4351,18 @@ mod address_reuse_tests {
     }
 
     #[tokio::test]
-    async fn next_unused_address_is_stable_until_it_is_used() -> Result<()> {
+    async fn next_unused_address_is_stable_and_skips_reserved_addresses() -> Result<()> {
         let wallet = TestWalletBuilder::new(100_000).build().await;
 
         // Polling the receive address must not advance it.
         let receive = wallet.next_unused_address().await?;
         assert_eq!(receive, wallet.next_unused_address().await?);
+
+        // Reserving the receive address must hand out a different one, and that
+        // one must stay the receive address until it is used.
+        let reserved = wallet.reserve_new_address().await?;
+        assert_ne!(reserved, receive);
+        assert_eq!(reserved, wallet.next_unused_address().await?);
 
         // A one-time address must never be offered as the receive address.
         let one_time = wallet.new_address().await?;
