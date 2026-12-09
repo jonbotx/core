@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- GUI + CLI + ASB: Reveal a fresh Bitcoin address instead of reusing one.
+  The wallet no longer hands out the same address until a payment to it is seen, which also fixes the redeem and punish addresses (and the change and Apollo addresses) occasionally being equal.
+
 ## [5.1.0] - 2026-12-02
 
 - GUI: The window can now be maximized and put into full screen. We removed the maximum window size of 1200x900.

@@ -286,7 +286,11 @@ impl Request for GetBitcoinAddressArgs {
 
     async fn request(self, ctx: Arc<Context>) -> Result<Self::Response> {
         let bitcoin_wallet = ctx.try_get_bitcoin_wallet().await?;
-        let address = bitcoin_wallet.new_address().await?;
+
+        // The receive address must stay the same until it is paid, so that
+        // refreshing the wallet page (or restarting the app) keeps showing the
+        // same address instead of advancing on every call.
+        let address = bitcoin_wallet.next_unused_address().await?;
 
         Ok(GetBitcoinAddressResponse { address })
     }
@@ -1114,8 +1118,11 @@ pub async fn buy_xmr(
     // The lock transaction pays an output worth the Apollo transaction fee.
     // The refresh task estimates it once and retries on failure, so a slow fee service
     // neither delays the deposit page nor aborts the request. The swap reuses the value.
+    // The Apollo output pays an external address; here we only need its script
+    // size (the same for any external address). Use the stable receive address
+    // instead of consuming a one-time address.
     let apollo_script_size = match enable_apollo {
-        true => Some(bitcoin_wallet.new_address().await?.script_pubkey().len()),
+        true => Some(bitcoin_wallet.next_unused_address().await?.script_pubkey().len()),
         false => None,
     };
     let (apollo_fee_tx, apollo_fee_rx) = ::tokio::sync::watch::channel(None::<bitcoin::Amount>);
@@ -1139,7 +1146,7 @@ pub async fn buy_xmr(
     let select_offer_result = tokio::select! {
         result = determine_btc_to_swap(
             quotes_rx,
-            bitcoin_wallet.new_address(),
+            bitcoin_wallet.next_unused_address(),
             {
                 let wallet = Arc::clone(&bitcoin_wallet_for_closures);
                 move || {

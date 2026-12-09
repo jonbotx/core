@@ -1688,16 +1688,43 @@ where
         })
     }
 
-    /// Reveals the next address from the wallet.
+    /// Returns a fresh address and reserves it for a one-time use.
+    ///
+    /// Use this for addresses that are assigned exactly once and never handed
+    /// out again, such as the change, Apollo, redeem, punish and refund
+    /// addresses.
+    ///
+    /// `next_unused_address` only moves on once a payment to the address has
+    /// been seen and indexed, so two calls in a row returned the same address.
+    /// That collided, for example, the redeem and punish addresses
+    /// (protocol/alice.rs, asb/event_loop.rs) and the change and Apollo
+    /// addresses. Reveal a fresh address instead and mark it used, so the
+    /// stable receive address from [`Self::next_unused_address`] skips it too.
     pub async fn new_address(&self) -> Result<Address> {
         let mut wallet = self.wallet.lock().await;
 
-        // Only reveal a new address if absolutely necessary
-        // We want to avoid revealing more and more addresses
-        let address = wallet.next_unused_address(KeychainKind::External).address;
+        let address = wallet.reveal_next_address(KeychainKind::External);
+        wallet.mark_used(KeychainKind::External, address.index);
 
         // Important: persist that we revealed a new address.
         // Otherwise the wallet might reuse it (bad).
+        let mut persister = self.persister.lock().await;
+        wallet.persist(&mut persister)?;
+
+        Ok(address.address)
+    }
+
+    /// Returns the next unused address without reserving it.
+    ///
+    /// The same address is returned until a payment to it has been seen and
+    /// indexed, so it is stable enough to show as the wallet's receive address
+    /// and to poll for (for example, to refresh the deposit address in the GUI)
+    /// without burning through the address pool.
+    pub async fn next_unused_address(&self) -> Result<Address> {
+        let mut wallet = self.wallet.lock().await;
+
+        let address = wallet.next_unused_address(KeychainKind::External).address;
+
         let mut persister = self.persister.lock().await;
         wallet.persist(&mut persister)?;
 
@@ -4281,6 +4308,39 @@ mod apollo_builder_tests {
             )
             .await?;
         assert_eq!(psbt.fee()?, fee);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod address_reuse_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn new_address_reveals_a_fresh_address_each_time() -> Result<()> {
+        let wallet = TestWalletBuilder::new(100_000).build().await;
+
+        let first = wallet.new_address().await?;
+        let second = wallet.new_address().await?;
+
+        assert_ne!(
+            first, second,
+            "new_address() must not hand out the same address twice"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn next_unused_address_is_stable_until_it_is_used() -> Result<()> {
+        let wallet = TestWalletBuilder::new(100_000).build().await;
+
+        // Polling the receive address must not advance it.
+        let receive = wallet.next_unused_address().await?;
+        assert_eq!(receive, wallet.next_unused_address().await?);
+
+        // A one-time address must never be offered as the receive address.
+        let one_time = wallet.new_address().await?;
+        assert_ne!(wallet.next_unused_address().await?, one_time);
         Ok(())
     }
 }
